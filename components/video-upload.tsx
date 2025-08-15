@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Upload, CheckCircle, AlertCircle, Play, FileVideo, Loader2 } from 'lucide-react'
 import ApiKeySetup from './api-key-setup'
 
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 interface VideoUploadProps {}
 
 type UploadStatus = 'idle' | 'uploading' | 'processing' | 'analyzing' | 'completed' | 'error'
@@ -44,7 +45,7 @@ export default function VideoUpload({}: VideoUploadProps) {
           }
         }
         setApiKeyConfigured(true)
-      } catch (error) {
+      } catch {
         setApiKeyConfigured(false)
       }
     }
@@ -358,6 +359,15 @@ export default function VideoUpload({}: VideoUploadProps) {
                 <div className="flex items-center gap-2">
                   {getStatusIcon()}
                   <span className="text-sm font-medium">{getStatusText()}</span>
+                  {taskId && (
+                    <span className="text-xs text-gray-500 ml-2">Task: {taskId.slice(0, 8)}...</span>
+                  )}
+                  {videoId && (
+                    <span className="text-xs text-gray-500 ml-2">Video: {videoId.slice(0, 8)}...</span>
+                  )}
+                  {indexId && (
+                    <span className="text-xs text-gray-500 ml-2">Index: {indexId.slice(0, 8)}...</span>
+                  )}
                 </div>
                 <Badge variant={getStatusBadgeVariant()}>
                   {uploadStatus.charAt(0).toUpperCase() + uploadStatus.slice(1)}

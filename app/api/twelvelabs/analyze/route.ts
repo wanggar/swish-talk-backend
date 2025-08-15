@@ -21,15 +21,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let requestBody: any = {
+    const requestBody: {
+      video_id: string;
+      type: string;
+      prompt?: string;
+    } = {
       video_id,
       type,
+      ...(prompt && { prompt }),
     };
-
-    // Add custom prompt if provided
-    if (prompt) {
-      requestBody.prompt = prompt;
-    }
 
     const response = await fetch(`${TWELVE_LABS_BASE_URL}/analyze`, {
       method: 'POST',
