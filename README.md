@@ -1,36 +1,151 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TwelveLabs Video Understanding Demo
 
-## Getting Started
+A Next.js application that demonstrates video analysis capabilities using the TwelveLabs Video Understanding API. Upload videos and get AI-powered summaries, chapters, and insights.
 
-First, run the development server:
+## Features
+
+- 🎥 **Video Upload**: Support for various video formats (MP4, AVI, MOV)
+- 🤖 **AI Analysis**: Automatic video content analysis using TwelveLabs Pegasus model
+- 📝 **Smart Summaries**: Generate comprehensive video summaries
+- 📚 **Chapter Detection**: Automatic chapter identification with timestamps
+- 🎯 **Key Highlights**: Extract important moments and insights
+- 📊 **Real-time Progress**: Live progress tracking during upload and processing
+- 💡 **Error Handling**: Comprehensive error handling and user feedback
+
+## Prerequisites
+
+- Node.js 18+ and npm
+- TwelveLabs API account and API key
+- Modern web browser with JavaScript enabled
+
+## Setup Instructions
+
+### 1. Clone and Install Dependencies
+
+```bash
+npm install
+```
+
+### 2. Configure TwelveLabs API
+
+1. Sign up for a TwelveLabs account at [twelvelabs.io](https://twelvelabs.io)
+2. Get your API key from the TwelveLabs dashboard
+3. Update the `.env.local` file with your API key:
+
+```bash
+# TwelveLabs API Configuration
+TWELVE_LABS_API_KEY=your_actual_api_key_here
+TWELVE_LABS_BASE_URL=https://api.twelvelabs.io/v1.3
+```
+
+### 3. Run the Development Server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How It Works
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The demo follows the TwelveLabs workflow for video analysis:
 
-## Learn More
+### 1. **Create Index**
+- Automatically creates a new index with Pegasus 1.2 model
+- Configured for visual and audio analysis
 
-To learn more about Next.js, take a look at the following resources:
+### 2. **Upload Video**
+- Uploads video file to TwelveLabs platform
+- Supports files up to 2GB
+- Returns a task ID for monitoring
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 3. **Monitor Processing**
+- Polls the task status every 2 seconds
+- Shows real-time progress updates
+- Waits for video indexing to complete
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 4. **Analyze Content**
+- Calls the analyze endpoint for summaries
+- Generates structured analysis results
+- Displays summaries, chapters, and highlights
 
-## Deploy on Vercel
+## API Endpoints
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The application includes several API routes:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `POST /api/twelvelabs/index` - Create a new index
+- `GET /api/twelvelabs/index` - List existing indexes
+- `POST /api/twelvelabs/upload` - Upload video for indexing
+- `GET /api/twelvelabs/task/[taskId]` - Check task status
+- `POST /api/twelvelabs/analyze` - Analyze video content
+
+## Video Requirements
+
+- **Formats**: MP4, AVI, MOV (or any format supported by FFmpeg)
+- **Resolution**: Minimum 360x360, maximum 3840x2160
+- **Duration**: 4 seconds to 60 minutes (Pegasus model limit)
+- **File Size**: Maximum 2GB
+- **Aspect Ratio**: 1:1, 4:3, 4:5, 5:4, 16:9, 9:16, or 17:9
+
+## Technology Stack
+
+- **Frontend**: Next.js 15, React 19, TypeScript
+- **Styling**: Tailwind CSS, shadcn/ui components
+- **API**: TwelveLabs Video Understanding API v1.3
+- **Icons**: Lucide React
+- **Progress Tracking**: Radix UI Progress component
+
+## Usage Tips
+
+1. **Video Selection**: Choose videos with clear audio and visual content for best results
+2. **Processing Time**: Processing time varies based on video length and complexity
+3. **Error Handling**: Check the error messages for troubleshooting upload issues
+4. **API Limits**: Be aware of TwelveLabs API rate limits and usage quotas
+
+## Troubleshooting
+
+### Common Issues
+
+1. **API Key Not Working**
+   - Verify your API key is correct in `.env.local`
+   - Check that the key has necessary permissions
+
+2. **Upload Fails**
+   - Ensure video meets format and size requirements
+   - Check network connection and try again
+
+3. **Processing Timeout**
+   - Large videos may take longer to process
+   - Try with a shorter video first
+
+4. **Analysis Errors**
+   - Verify the video was successfully indexed
+   - Check TwelveLabs service status
+
+### Getting Help
+
+- Check the [TwelveLabs Documentation](https://docs.twelvelabs.io)
+- Review the browser console for detailed error messages
+- Ensure all environment variables are properly set
+
+## Demo Workflow
+
+1. **Select Video**: Click the upload area and choose a video file
+2. **Upload**: Click "Upload & Analyze" to start the process
+3. **Wait**: Monitor the progress bar as the video processes
+4. **Review Results**: View the generated summary, chapters, and highlights
+5. **Upload Another**: Use "Upload Another Video" to analyze more content
+
+## Development
+
+To extend this demo:
+
+1. **Add Search**: Implement video search functionality using the search API
+2. **Custom Analysis**: Add custom prompts for specific analysis types
+3. **Video Player**: Integrate a video player to show chapters and highlights
+4. **Batch Upload**: Support multiple video uploads
+5. **User Management**: Add user accounts and video libraries
+
+## License
+
+This project is for demonstration purposes. Check TwelveLabs terms of service for API usage guidelines.
