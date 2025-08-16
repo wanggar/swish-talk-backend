@@ -3,15 +3,15 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
-import { Upload, CheckCircle, AlertCircle, Play, FileVideo, Loader2 } from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Upload, CheckCircle, AlertCircle, Play, FileVideo, Loader2, Sparkles } from 'lucide-react'
 import ApiKeySetup from './api-key-setup'
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 interface VideoUploadProps {}
 
-type UploadStatus = 'idle' | 'uploading' | 'processing' | 'analyzing' | 'completed' | 'error'
+type UploadPhase = 'idle' | 'uploading' | 'ready' | 'analyzing' | 'completed' | 'error'
 
 interface AnalysisResult {
   summary?: string
@@ -22,14 +22,13 @@ interface AnalysisResult {
 
 export default function VideoUpload({}: VideoUploadProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [uploadStatus, setUploadStatus] = useState<UploadStatus>('idle')
-  const [progress, setProgress] = useState(0)
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase>('idle')
   const [taskId, setTaskId] = useState<string | null>(null)
   const [videoId, setVideoId] = useState<string | null>(null)
-  const [indexId, setIndexId] = useState<string | null>(null)
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [apiKeyConfigured, setApiKeyConfigured] = useState<boolean | null>(null)
+  const [showProcessingModal, setShowProcessingModal] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Check if API key is configured
@@ -59,8 +58,9 @@ export default function VideoUpload({}: VideoUploadProps) {
       setSelectedFile(file)
       setError(null)
       setAnalysisResult(null)
-      setUploadStatus('idle')
-      setProgress(0)
+      setUploadPhase('idle')
+      setTaskId(null)
+      setVideoId(null)
     } else {
       setError('Please select a valid video file')
     }
@@ -69,142 +69,130 @@ export default function VideoUpload({}: VideoUploadProps) {
   // Using existing index ID instead of creating new ones
   const EXISTING_INDEX_ID = '686eb9439f3b3b5424ece4e8'
 
-  const uploadVideo = async (indexId: string, file: File): Promise<string> => {
+  const uploadAndIndexVideo = async (indexId: string, file: File): Promise<{ taskId: string; videoId: string }> => {
     const formData = new FormData()
     formData.append('index_id', indexId)
     formData.append('video_file', file)
 
-    const response = await fetch('/api/twelvelabs/upload', {
-      method: 'POST',
-      body: formData,
-    })
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 600000) // 10 minutes timeout for upload + indexing
 
-    if (!response.ok) {
-      throw new Error('Failed to upload video')
-    }
+    try {
+      const response = await fetch('/api/twelvelabs/upload', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      })
 
-    const data = await response.json()
-    return data._id
-  }
+      clearTimeout(timeoutId)
 
-  const pollTaskStatus = async (taskId: string): Promise<string> => {
-    const maxAttempts = 30
-    let attempts = 0
-
-    while (attempts < maxAttempts) {
-      const response = await fetch(`/api/twelvelabs/task/${taskId}`)
-      
       if (!response.ok) {
-        throw new Error('Failed to check task status')
+        const errorData = await response.json().catch(() => ({ error: 'Failed to upload video' }))
+        throw new Error(errorData.error || `Upload failed with status ${response.status}`)
       }
 
       const data = await response.json()
-      
-      if (data.status === 'completed') {
-        return data.video_id
-      } else if (data.status === 'failed') {
-        throw new Error('Video processing failed')
+      return { taskId: data._id, videoId: data.video_id }
+    } catch (error: any) {
+      clearTimeout(timeoutId)
+      if (error.name === 'AbortError') {
+        throw new Error('Upload timeout - video file may be too large or connection is slow')
       }
-
-      // Update progress based on status
-      const statusProgress = {
-        'pending': 20,
-        'validating': 40,
-        'indexing': 60,
-        'completed': 100
-      }
-      
-      setProgress(statusProgress[data.status as keyof typeof statusProgress] || 20)
-      
-      await new Promise(resolve => setTimeout(resolve, 2000))
-      attempts++
+      throw error
     }
-
-    throw new Error('Video processing timed out')
   }
 
-  const analyzeVideo = async (videoId: string): Promise<AnalysisResult> => {
-    const response = await fetch('/api/twelvelabs/analyze', {
+  const analyzeVideo = async (taskId: string): Promise<AnalysisResult> => {
+    const response = await fetch(`/api/twelvelabs/task/${taskId}/analyze`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        video_id: videoId,
-        type: 'summary',
+        analysisType: 'summary'
       }),
     })
-
+    
     if (!response.ok) {
-      throw new Error('Failed to analyze video')
+      const errorData = await response.json().catch(() => ({ error: 'Failed to analyze video' }))
+      throw new Error(errorData.error || 'Failed to analyze video')
     }
 
     const data = await response.json()
-    return {
-      summary: data.summary,
-      chapters: data.chapters,
-      highlights: data.highlights,
+    
+    if (data.status === 'completed' && data.analysis) {
+      return {
+        summary: data.analysis.summary,
+        chapters: data.analysis.chapters,
+        highlights: data.analysis.highlights,
+      }
     }
+
+    throw new Error('Analysis failed or video not ready')
   }
 
   const handleUpload = async () => {
     if (!selectedFile) return
 
     try {
-      setUploadStatus('uploading')
-      setProgress(10)
+      setUploadPhase('uploading')
       setError(null)
+      setShowProcessingModal(true)
 
-      // Using existing index instead of creating a new one
-      setIndexId(EXISTING_INDEX_ID)
-      setProgress(20)
-
-      // Step 1: Upload video
-      const newTaskId = await uploadVideo(EXISTING_INDEX_ID, selectedFile)
+      // Upload and index video (this includes waiting for indexing to complete)
+      const { taskId: newTaskId, videoId: newVideoId } = await uploadAndIndexVideo(EXISTING_INDEX_ID, selectedFile)
       setTaskId(newTaskId)
-      setUploadStatus('processing')
-      setProgress(30)
-
-      // Step 2: Poll for completion
-      const newVideoId = await pollTaskStatus(newTaskId)
       setVideoId(newVideoId)
-      setProgress(80)
-
-      // Step 3: Analyze video
-      setUploadStatus('analyzing')
-      setProgress(90)
-      const result = await analyzeVideo(newVideoId)
-      setAnalysisResult(result)
-      setProgress(100)
-      setUploadStatus('completed')
+      setUploadPhase('ready')
+      setShowProcessingModal(false)
 
     } catch (err) {
       console.error('Upload error:', err)
       setError(err instanceof Error ? err.message : 'Upload failed')
-      setUploadStatus('error')
+      setUploadPhase('error')
+      setShowProcessingModal(false)
+    }
+  }
+
+  const handleAnalyze = async () => {
+    if (!taskId) return
+
+    try {
+      setUploadPhase('analyzing')
+      setError(null)
+
+      const result = await analyzeVideo(taskId)
+      setAnalysisResult(result)
+      setUploadPhase('completed')
+
+    } catch (err) {
+      console.error('Analysis error:', err)
+      setError(err instanceof Error ? err.message : 'Analysis failed')
+      setUploadPhase('ready') // Go back to ready state so user can try again
     }
   }
 
   const resetUpload = () => {
     setSelectedFile(null)
-    setUploadStatus('idle')
-    setProgress(0)
+    setUploadPhase('idle')
     setTaskId(null)
     setVideoId(null)
-    setIndexId(null)
     setAnalysisResult(null)
     setError(null)
+    setShowProcessingModal(false)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
-  const getStatusIcon = () => {
-    switch (uploadStatus) {
+  const getPhaseIcon = () => {
+    switch (uploadPhase) {
       case 'uploading':
-      case 'processing':
-      case 'analyzing':
         return <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+      case 'ready':
+        return <CheckCircle className="h-5 w-5 text-green-500" />
+      case 'analyzing':
+        return <Loader2 className="h-5 w-5 animate-spin text-purple-500" />
       case 'completed':
         return <CheckCircle className="h-5 w-5 text-green-500" />
       case 'error':
@@ -214,27 +202,29 @@ export default function VideoUpload({}: VideoUploadProps) {
     }
   }
 
-  const getStatusText = () => {
-    switch (uploadStatus) {
+  const getPhaseText = () => {
+    switch (uploadPhase) {
       case 'uploading':
-        return 'Uploading video...'
-      case 'processing':
-        return 'Processing video content...'
+        return 'Uploading and processing video...'
+      case 'ready':
+        return 'Video ready for analysis'
       case 'analyzing':
-        return 'Generating summary and analysis...'
+        return 'Generating AI analysis...'
       case 'completed':
         return 'Analysis complete!'
       case 'error':
-        return 'Upload failed'
+        return 'Error occurred'
       default:
         return 'Ready to upload'
     }
   }
 
-  const getStatusBadgeVariant = () => {
-    switch (uploadStatus) {
+  const getPhaseBadgeVariant = () => {
+    switch (uploadPhase) {
       case 'uploading':
-      case 'processing':
+        return 'default'
+      case 'ready':
+        return 'secondary'
       case 'analyzing':
         return 'default'
       case 'completed':
@@ -278,7 +268,7 @@ export default function VideoUpload({}: VideoUploadProps) {
             Video Upload & Analysis
           </CardTitle>
           <CardDescription>
-            Upload a video to analyze its content and generate summaries using TwelveLabs AI
+            Upload a video and analyze its content using TwelveLabs AI - now with separate upload and analysis phases
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -303,7 +293,7 @@ export default function VideoUpload({}: VideoUploadProps) {
                   className="hidden"
                   accept="video/*"
                   onChange={handleFileSelect}
-                  disabled={uploadStatus !== 'idle' && uploadStatus !== 'error'}
+                  disabled={uploadPhase === 'uploading'}
                 />
               </label>
             </div>
@@ -323,7 +313,7 @@ export default function VideoUpload({}: VideoUploadProps) {
                   variant="outline"
                   size="sm"
                   onClick={resetUpload}
-                  disabled={uploadStatus === 'uploading' || uploadStatus === 'processing'}
+                  disabled={uploadPhase === 'uploading'}
                 >
                   Remove
                 </Button>
@@ -331,52 +321,58 @@ export default function VideoUpload({}: VideoUploadProps) {
             )}
           </div>
 
-          {/* Upload Button */}
-          <div className="flex justify-center">
-            <Button
-              onClick={handleUpload}
-              disabled={!selectedFile || (uploadStatus !== 'idle' && uploadStatus !== 'error')}
-              className="min-w-[200px]"
-            >
-              {uploadStatus === 'idle' || uploadStatus === 'error' ? (
-                <>
-                  <Upload className="w-4 h-4 mr-2" />
-                  Upload & Analyze
-                </>
-              ) : (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Processing...
-                </>
-              )}
-            </Button>
-          </div>
+          {/* Phase 1: Upload Button */}
+          {uploadPhase === 'idle' || uploadPhase === 'error' ? (
+            <div className="flex justify-center">
+              <Button
+                onClick={handleUpload}
+                disabled={!selectedFile}
+                className="min-w-[200px]"
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                Upload Video
+              </Button>
+            </div>
+          ) : null}
 
-          {/* Status and Progress */}
-          {uploadStatus !== 'idle' && (
+          {/* Phase 2: Analyze Button */}
+          {uploadPhase === 'ready' && (
+            <div className="flex flex-col items-center space-y-4">
+              <div className="text-center">
+                <div className="flex items-center justify-center gap-2 mb-2">
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                  <span className="text-sm font-medium text-green-700">Video uploaded successfully!</span>
+                </div>
+                <p className="text-xs text-gray-500">Your video is ready for AI analysis</p>
+              </div>
+              <Button
+                onClick={handleAnalyze}
+                className="min-w-[200px] bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600"
+              >
+                <Sparkles className="w-4 h-4 mr-2" />
+                Analyze with AI
+              </Button>
+            </div>
+          )}
+
+          {/* Status Display */}
+          {(uploadPhase === 'uploading' || uploadPhase === 'analyzing' || uploadPhase === 'completed') && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  {getStatusIcon()}
-                  <span className="text-sm font-medium">{getStatusText()}</span>
+                  {getPhaseIcon()}
+                  <span className="text-sm font-medium">{getPhaseText()}</span>
                   {taskId && (
                     <span className="text-xs text-gray-500 ml-2">Task: {taskId.slice(0, 8)}...</span>
                   )}
                   {videoId && (
                     <span className="text-xs text-gray-500 ml-2">Video: {videoId.slice(0, 8)}...</span>
                   )}
-                  {indexId && (
-                    <span className="text-xs text-gray-500 ml-2">Index: {indexId.slice(0, 8)}...</span>
-                  )}
                 </div>
-                <Badge variant={getStatusBadgeVariant()}>
-                  {uploadStatus.charAt(0).toUpperCase() + uploadStatus.slice(1)}
+                <Badge variant={getPhaseBadgeVariant()}>
+                  {uploadPhase.charAt(0).toUpperCase() + uploadPhase.slice(1)}
                 </Badge>
               </div>
-              
-              {(uploadStatus === 'uploading' || uploadStatus === 'processing' || uploadStatus === 'analyzing') && (
-                <Progress value={progress} className="w-full" />
-              )}
             </div>
           )}
 
@@ -388,18 +384,50 @@ export default function VideoUpload({}: VideoUploadProps) {
                 <p className="text-red-700 font-medium">Error</p>
               </div>
               <p className="text-red-600 text-sm mt-1">{error}</p>
+              {uploadPhase === 'ready' && (
+                <Button 
+                  onClick={handleAnalyze} 
+                  variant="outline" 
+                  size="sm" 
+                  className="mt-2"
+                >
+                  Try Analysis Again
+                </Button>
+              )}
             </div>
           )}
         </CardContent>
       </Card>
 
+      {/* Processing Modal */}
+      <Dialog open={showProcessingModal} onOpenChange={() => {}}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+              Processing Video
+            </DialogTitle>
+            <DialogDescription>
+              Your video is being uploaded and processed. This may take a few minutes depending on the video size.
+              Please don't close this window.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center justify-center py-6">
+            <div className="text-center space-y-2">
+              <Loader2 className="h-8 w-8 animate-spin text-blue-500 mx-auto" />
+              <p className="text-sm text-gray-600">Uploading and indexing video...</p>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Analysis Results */}
-      {analysisResult && uploadStatus === 'completed' && (
+      {analysisResult && uploadPhase === 'completed' && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <CheckCircle className="h-6 w-6 text-green-500" />
-              Analysis Results
+              <Sparkles className="h-6 w-6 text-purple-500" />
+              AI Analysis Results
             </CardTitle>
             <CardDescription>
               AI-generated summary and analysis of your video content
@@ -409,7 +437,7 @@ export default function VideoUpload({}: VideoUploadProps) {
             {analysisResult.summary && (
               <div>
                 <h3 className="text-lg font-semibold mb-3">Summary</h3>
-                <div className="p-4 bg-gray-50 rounded-lg">
+                <div className="p-4 bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg border border-purple-200">
                   <p className="text-gray-700 leading-relaxed">{analysisResult.summary}</p>
                 </div>
               </div>
@@ -445,9 +473,13 @@ export default function VideoUpload({}: VideoUploadProps) {
               </div>
             )}
 
-            <div className="pt-4 border-t">
+            <div className="pt-4 border-t flex gap-3">
               <Button onClick={resetUpload} variant="outline">
                 Upload Another Video
+              </Button>
+              <Button onClick={handleAnalyze} variant="secondary">
+                <Sparkles className="w-4 h-4 mr-2" />
+                Analyze Again
               </Button>
             </div>
           </CardContent>
